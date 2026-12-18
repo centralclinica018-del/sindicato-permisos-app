@@ -30,9 +30,29 @@ export const HistorialPermisos: React.FC<Props> = ({
   // Función radical para asegurar que si viene concatenado con guion, se corte y se quede SOLO con el motivo
   const obtenerMotivoCorto = (motivoCompleto: string) => {
     if (!motivoCompleto) return 'N/A';
-    // Si viene con formato "Conciliación - observación", extrae estrictamente la primera parte antes del guion
     const partes = motivoCompleto.split(/[-–—]/);
     return partes[0].trim();
+  };
+
+  // Extrae hora de inicio/término desde campos dedicados o desde ISO datetime si aplica
+  const extraerHora = (fecha?: string, horaDirecta?: string) => {
+    if (horaDirecta) return horaDirecta;
+    if (!fecha) return '';
+    const match = fecha.match(/T(\d{2}:\d{2})/);
+    return match ? match[1] : '';
+  };
+
+  const obtenerHorasRealesTexto = (sol: SolicitudPermiso) => {
+    const raw = (sol as any).horasReales;
+    if (raw === undefined || raw === null || raw === '') return '';
+    if (typeof raw === 'number') return `${raw} hrs`;
+    const texto = String(raw).trim();
+    if (!texto) return '';
+    return /hrs|hr|d[ií]a/i.test(texto) ? texto : `${texto} hrs`;
+  };
+
+  const obtenerDuracionEfectiva = (sol: SolicitudPermiso) => {
+    return obtenerHorasRealesTexto(sol) || sol.cantidadHoras;
   };
 
   const motivosDisponibles = Array.from(
@@ -94,11 +114,11 @@ export const HistorialPermisos: React.FC<Props> = ({
   const totalHorasAprobadas = solicitudesFiltradas
     .filter((sol) => sol.estado === 'Aprobado')
     .reduce((acc, sol) => {
-      const texto = sol.cantidadHoras.toLowerCase();
+      const texto = obtenerDuracionEfectiva(sol).toLowerCase();
       if (texto.includes('días') || texto.includes('dia') || texto.includes('día')) {
         const diasNum = parseFloat(texto.replace(/[^0-9,.]/g, '').replace(',', '.')) || 0;
         return acc + (diasNum * 8.5);
-      } else if (texto.includes('hrs')) {
+      } else if (texto.includes('hrs') || texto.includes('hr')) {
         const horasNum = parseFloat(texto.replace(/[^0-9,.]/g, '').replace(',', '.')) || 0;
         return acc + horasNum;
       }
@@ -216,7 +236,7 @@ export const HistorialPermisos: React.FC<Props> = ({
       {/* Tabla Principal */}
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full divide-y divide-slate-200 table-fixed">
-          <colgroup><col className="w-20" /><col className="w-32" /><col className="w-52" /><col className="w-40" /><col className="w-24" /><col className="w-44" /></colgroup>
+          <colgroup><col className="w-20" /><col className="w-40" /><col className="w-52" /><col className="w-40" /><col className="w-24" /><col className="w-44" /></colgroup>
           <thead className="bg-slate-50">
             <tr>
               <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase">Folio</th>
@@ -237,14 +257,29 @@ export const HistorialPermisos: React.FC<Props> = ({
             ) : (
               solicitudesFiltradas.map((sol) => {
                 const motivoCorto = obtenerMotivoCorto(sol.motivo);
+                const horaInicio = extraerHora(
+                  (sol as any).fechaHoraInicio || sol.fechaInicio,
+                  (sol as any).horaInicio
+                );
+                const horaFin = extraerHora(
+                  (sol as any).fechaHoraFin || sol.fechaFin,
+                  (sol as any).horaFin
+                );
+                const horasRealesTexto = obtenerHorasRealesTexto(sol);
+                const duracionEfectiva = horasRealesTexto || sol.cantidadHoras;
+
                 return (
                   <tr key={sol.id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-3 py-4 text-sm font-bold text-blue-600 truncate">
                       #{sol.id}
                     </td>
                     <td className="px-3 py-4 text-sm text-slate-600">
-                      <div className="font-medium text-slate-900 truncate">{sol.fechaInicio || 'N/A'}</div>
-                      <div className="text-xs text-slate-500 truncate">al {sol.fechaFin || sol.fechaInicio || 'N/A'}</div>
+                      <div className="font-medium text-slate-900 truncate">
+                        {sol.fechaInicio || 'N/A'}{horaInicio ? ` · ${horaInicio}` : ''}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        al {sol.fechaFin || sol.fechaInicio || 'N/A'}{horaFin ? ` · ${horaFin}` : ''}
+                      </div>
                     </td>
                     <td className="px-3 py-4">
                       <div className="text-sm font-semibold text-slate-900 truncate" title={sol.nombreTrabajador}>{sol.nombreTrabajador}</div>
@@ -256,8 +291,11 @@ export const HistorialPermisos: React.FC<Props> = ({
                         {motivoCorto}
                       </div>
                     </td>
-                    <td className="px-3 py-4 text-sm font-semibold text-slate-800 truncate">
-                      {sol.cantidadHoras}
+                    <td
+                      className="px-3 py-4 text-sm font-semibold text-slate-800 truncate"
+                      title={horasRealesTexto ? `Solicitadas: ${sol.cantidadHoras} | Reales: ${horasRealesTexto}` : sol.cantidadHoras}
+                    >
+                      {duracionEfectiva}
                     </td>
                     <td className="px-3 py-4 text-center space-y-1.5">
                       <div className="flex justify-center">
