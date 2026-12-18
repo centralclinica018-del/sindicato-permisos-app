@@ -6,6 +6,7 @@ interface Props {
   onCambiarEstado: (id: string, nuevoEstado: EstadoPermiso) => void;
   onEliminar: (id: string) => void;
   onVerComprobante: (solicitud: SolicitudPermiso) => void;
+  onActualizarHorasReales?: (id: string, horasReales: number | null) => void;
   rolUsuario?: string;
 }
 
@@ -14,6 +15,7 @@ export const HistorialPermisos: React.FC<Props> = ({
   onCambiarEstado,
   onEliminar,
   onVerComprobante,
+  onActualizarHorasReales,
   rolUsuario = '',
 }) => {
   const [busqueda, setBusqueda] = useState('');
@@ -22,9 +24,14 @@ export const HistorialPermisos: React.FC<Props> = ({
   const [filtroAnio, setFiltroAnio] = useState<string>('TODOS');
   const [filtroMes, setFiltroMes] = useState<string>('TODOS');
 
+  // Estado para modal de Horas Reales
+  const [solicitudHorasModal, setSolicitudHorasModal] = useState<SolicitudPermiso | null>(null);
+  const [valorHorasReales, setValorHorasReales] = useState<string>('');
+
   const rolLimpio = rolUsuario.toLowerCase();
   const esVisualizador = rolLimpio === 'visualizador';
   const esDigitador = rolLimpio === 'digitador';
+  const puedeEditarHoras = !esVisualizador && !esDigitador && Boolean(onActualizarHorasReales);
   const puedeEliminar = rolLimpio === 'admin' || rolLimpio === 'superadmin';
 
   // Función radical para asegurar que si viene concatenado con guion, se corte y se quede SOLO con el motivo
@@ -34,11 +41,16 @@ export const HistorialPermisos: React.FC<Props> = ({
     return partes[0].trim();
   };
 
-  // Extrae hora de inicio/término desde campos dedicados o desde ISO datetime si aplica
-  const extraerHora = (fecha?: string, horaDirecta?: string) => {
-    if (horaDirecta) return horaDirecta;
+  // Extrae hora priorizando horaSalida/horaRegreso, luego horaInicio/horaFin y finalmente ISO datetime
+  const extraerHora = (
+    fecha?: string,
+    horaDirecta?: string,
+    horaAlternativa?: string
+  ) => {
+    const elegida = horaDirecta || horaAlternativa;
+    if (elegida) return String(elegida).trim();
     if (!fecha) return '';
-    const match = fecha.match(/T(\d{2}:\d{2})/);
+    const match = String(fecha).match(/T(\d{2}:\d{2})/);
     return match ? match[1] : '';
   };
 
@@ -139,15 +151,47 @@ export const HistorialPermisos: React.FC<Props> = ({
     onCambiarEstado(targetId, nuevoEstado);
   };
 
+  const abrirModalHorasReales = (sol: SolicitudPermiso) => {
+    const actual = (sol as any).horasReales;
+    setSolicitudHorasModal(sol);
+    setValorHorasReales(actual === undefined || actual === null ? '' : String(actual));
+  };
+
+  const guardarHorasReales = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!solicitudHorasModal || !onActualizarHorasReales) return;
+
+    const limpio = valorHorasReales.trim().replace(',', '.');
+    const targetId = (solicitudHorasModal as any).firebaseId || solicitudHorasModal.id;
+
+    if (limpio === '') {
+      onActualizarHorasReales(targetId, null);
+      setSolicitudHorasModal(null);
+      return;
+    }
+
+    const numero = Number(limpio);
+    if (Number.isNaN(numero) || numero < 0) {
+      alert('Ingresa un número válido de horas (ej. 1.5).');
+      return;
+    }
+
+    onActualizarHorasReales(targetId, numero);
+    setSolicitudHorasModal(null);
+  };
+
   return (
     <div className="bg-white p-6 rounded-xl shadow-md space-y-6 border border-slate-200 mt-12 md:mt-16">
-      
       {/* Encabezado y Buscador */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b pb-4">
         <div>
           <h2 className="text-xl font-bold text-slate-800">Historial e Informes de Permisos</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            {esVisualizador ? 'Modo de consulta (Visualizador).' : esDigitador ? 'Modo de registro (Digitador).' : 'Revisa, aprueba o gestiona los permisos solicitados.'}
+            {esVisualizador
+              ? 'Modo de consulta (Visualizador).'
+              : esDigitador
+              ? 'Modo de registro (Digitador).'
+              : 'Revisa, aprueba o gestiona los permisos solicitados.'}
           </p>
         </div>
 
@@ -236,7 +280,14 @@ export const HistorialPermisos: React.FC<Props> = ({
       {/* Tabla Principal */}
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full divide-y divide-slate-200 table-fixed">
-          <colgroup><col className="w-20" /><col className="w-40" /><col className="w-52" /><col className="w-40" /><col className="w-24" /><col className="w-44" /></colgroup>
+          <colgroup>
+            <col className="w-20" />
+            <col className="w-40" />
+            <col className="w-52" />
+            <col className="w-40" />
+            <col className="w-24" />
+            <col className="w-44" />
+          </colgroup>
           <thead className="bg-slate-50">
             <tr>
               <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase">Folio</th>
@@ -259,10 +310,12 @@ export const HistorialPermisos: React.FC<Props> = ({
                 const motivoCorto = obtenerMotivoCorto(sol.motivo);
                 const horaInicio = extraerHora(
                   (sol as any).fechaHoraInicio || sol.fechaInicio,
+                  (sol as any).horaSalida,
                   (sol as any).horaInicio
                 );
                 const horaFin = extraerHora(
                   (sol as any).fechaHoraFin || sol.fechaFin,
+                  (sol as any).horaRegreso,
                   (sol as any).horaFin
                 );
                 const horasRealesTexto = obtenerHorasRealesTexto(sol);
@@ -316,6 +369,17 @@ export const HistorialPermisos: React.FC<Props> = ({
                           📄
                         </button>
 
+                        {puedeEditarHoras && (
+                          <button
+                            type="button"
+                            onClick={() => abrirModalHorasReales(sol)}
+                            className="px-2 py-0.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded text-xs transition cursor-pointer"
+                            title="Registrar horas reales"
+                          >
+                            ⏱️ Horas
+                          </button>
+                        )}
+
                         {!esVisualizador && !esDigitador && (
                           <>
                             {sol.estado !== 'Aprobado' && (
@@ -359,6 +423,55 @@ export const HistorialPermisos: React.FC<Props> = ({
         </table>
       </div>
 
+      {/* Modal para Horas Reales */}
+      {solicitudHorasModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={guardarHorasReales}
+            className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-sm p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold text-slate-800">
+                Horas Reales · Folio #{solicitudHorasModal.id}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Solicitadas: <span className="font-semibold">{solicitudHorasModal.cantidadHoras}</span>
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
+                Horas utilizadas (vacío para quitar)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={valorHorasReales}
+                onChange={(e) => setValorHorasReales(e.target.value)}
+                placeholder="Ej: 1.5"
+                autoFocus
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSolicitudHorasModal(null)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+              >
+                Guardar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

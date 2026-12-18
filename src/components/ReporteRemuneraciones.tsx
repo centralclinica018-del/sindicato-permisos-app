@@ -7,9 +7,11 @@ interface Solicitud {
   fechaInicio: string;
   fechaTermino?: string;
   fechaHasta?: string;
+  fechaFin?: string;
   motivo?: string;
   tipoPermiso?: string;
   cantidadHoras?: string;
+  horasReales?: number | string | null;
   estado: string;
 }
 
@@ -17,12 +19,39 @@ interface Props {
   solicitudes: Solicitud[];
 }
 
+const escaparCSV = (valor: unknown): string => {
+  const texto = String(valor ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""').trim();
+  return `"${texto}"`;
+};
+
+const obtenerMotivoLimpio = (motivo?: string, tipoPermiso?: string): string => {
+  const base = (motivo || tipoPermiso || 'N/A').trim();
+  const partes = base.split(/[-–—]/);
+  return (partes[0] || 'N/A').trim();
+};
+
+const parsearDuracionNumerica = (raw: unknown): number => {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+
+  const texto = String(raw).trim().toLowerCase();
+  const match = texto.match(/-?\d+(?:[.,]\d+)?/);
+  if (!match) return 0;
+
+  const num = parseFloat(match[0].replace(',', '.'));
+  if (!Number.isFinite(num)) return 0;
+
+  if (texto.includes('día') || texto.includes('dia')) {
+    return num * 8.5;
+  }
+  return num;
+};
+
 export const ReporteRemuneraciones: React.FC<Props> = ({ solicitudes }) => {
   const [fechaInicioCorte, setFechaInicioCorte] = useState<string>('2026-09-21');
   const [fechaFinCorte, setFechaFinCorte] = useState<string>('2026-10-20');
 
-  // Filtrado robusto por fechas y estado aprobado
-  const permisosParaRemuneraciones = solicitudes.filter(sol => {
+  const permisosParaRemuneraciones = solicitudes.filter((sol) => {
     if (!sol.estado || !sol.fechaInicio) return false;
 
     const estadoLimpio = sol.estado.trim().toLowerCase();
@@ -33,69 +62,94 @@ export const ReporteRemuneraciones: React.FC<Props> = ({ solicitudes }) => {
     return fechaPermisoStr >= fechaInicioCorte && fechaPermisoStr <= fechaFinCorte;
   });
 
-  // Función para calcular las horas de forma numérica pura (1 día = 8.5 horas)
-  const obtenerHorasNumericas = (cantidadStr: string = '') => {
-    if (!cantidadStr) return 0;
-    const lower = cantidadStr.toLowerCase();
-    const num = parseFloat(cantidadStr);
-    if (isNaN(num)) return 0;
+  const obtenerHorasEfectivas = (sol: Solicitud): number => {
+    const tieneHorasReales =
+      sol.horasReales !== undefined &&
+      sol.horasReales !== null &&
+      String(sol.horasReales).trim() !== '';
 
-    if (lower.includes('día') || lower.includes('dia')) {
-      return num * 8.5;
-    }
-    return num;
+    return tieneHorasReales
+      ? parsearDuracionNumerica(sol.horasReales)
+      : parsearDuracionNumerica(sol.cantidadHoras);
   };
 
   const exportarACSV = () => {
-    let csvContent = "Trabajador;RUT;Fecha Inicio;Fecha Término;Motivo;Horas;Minutos;Estado\n";
-    
-    permisosParaRemuneraciones.forEach((p) => {
-      const termino = p.fechaTermino || p.fechaHasta || p.fechaInicio;
-      const motivo = (p.motivo || p.tipoPermiso || 'N/A').replace('-', '').trim();
-      const horasNum = obtenerHorasNumericas(p.cantidadHoras);
-      const minutosNum = horasNum * 60; // Calculamos el valor numérico exacto de los minutos
+    const encabezados = [
+      'Trabajador',
+      'RUT',
+      'Fecha Inicio',
+      'Fecha Término',
+      'Motivo',
+      'Horas',
+      'Minutos',
+      'Estado',
+    ];
 
-      // Exportamos los números directamente para evitar errores de fórmulas regionales en Excel
-      csvContent += `"${p.nombreTrabajador}";"${p.rut}";"${p.fechaInicio}";"${termino}";"${motivo}";${horasNum};${minutosNum};"${p.estado}"\n`;
+    const filas = permisosParaRemuneraciones.map((p) => {
+      const termino = p.fechaTermino || p.fechaHasta || p.fechaFin || p.fechaInicio;
+      const motivo = obtenerMotivoLimpio(p.motivo, p.tipoPermiso);
+      const horasNum = Number(obtenerHorasEfectivas(p).toFixed(2));
+      const minutosNum = Math.round(horasNum * 60);
+
+      // En CSV con ';' para Excel en español, la coma decimal evita que Excel lo lea como texto
+      const horasExcel = String(horasNum).replace('.', ',');
+
+      return [
+        escaparCSV(p.nombreTrabajador),
+        escaparCSV(p.rut),
+        escaparCSV(p.fechaInicio),
+        escaparCSV(termino),
+        escaparCSV(motivo),
+        horasExcel,
+        String(minutosNum),
+        escaparCSV(p.estado),
+      ].join(';');
     });
 
-    // BOM (\uFEFF) para codificación UTF-8 perfecta (tildes y Ñ)
-    const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
+    // sep=; ayuda a Excel a dividir columnas sin corrimiento
+    const csvContent = ['sep=;', encabezados.map(escaparCSV).join(';'), ...filas].join('\r\n');
+
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `reporte_remuneraciones_${fechaInicioCorte}_al_${fechaFinCorte}.csv`);
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `reporte_remuneraciones_${fechaInicioCorte}_al_${fechaFinCorte}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="p-6 bg-white rounded-lg shadow-md max-w-5xl mx-auto my-6">
       <h2 className="text-2xl font-bold mb-4 text-gray-800">Corte de Permisos para Remuneraciones</h2>
-      
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 bg-gray-50 p-4 rounded-md border">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Inicio del Corte:</label>
-          <input 
-            type="date" 
-            value={fechaInicioCorte} 
+          <input
+            type="date"
+            value={fechaInicioCorte}
             onChange={(e) => setFechaInicioCorte(e.target.value)}
             className="w-full p-2 border rounded-md bg-white"
           />
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Cierre (Término):</label>
-          <input 
-            type="date" 
-            value={fechaFinCorte} 
+          <input
+            type="date"
+            value={fechaFinCorte}
             onChange={(e) => setFechaFinCorte(e.target.value)}
             className="w-full p-2 border rounded-md bg-white"
           />
         </div>
         <div className="md:col-span-2 text-sm text-gray-600">
-          <p>⚙️ <em>Filtrando solicitudes aprobadas entre el {fechaInicioCorte} y el {fechaFinCorte}. (1 día = 8.5 horas)</em></p>
+          <p>
+            ⚙️ <em>
+              Filtrando solicitudes aprobadas entre el {fechaInicioCorte} y el {fechaFinCorte}. (1 día = 8.5 horas; prioriza Horas Reales si existen)
+            </em>
+          </p>
         </div>
       </div>
 
@@ -103,7 +157,8 @@ export const ReporteRemuneraciones: React.FC<Props> = ({ solicitudes }) => {
         <span className="text-sm font-semibold text-gray-700">
           Permisos en este ciclo: <span className="text-blue-600">{permisosParaRemuneraciones.length}</span>
         </span>
-        <button 
+        <button
+          type="button"
           onClick={exportarACSV}
           disabled={permisosParaRemuneraciones.length === 0}
           className="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 disabled:opacity-50 cursor-pointer"
@@ -129,10 +184,11 @@ export const ReporteRemuneraciones: React.FC<Props> = ({ solicitudes }) => {
           <tbody>
             {permisosParaRemuneraciones.length > 0 ? (
               permisosParaRemuneraciones.map((permiso) => {
-                const fechaTerminoMostrar = permiso.fechaTermino || permiso.fechaHasta || permiso.fechaInicio;
-                const motivoMostrar = (permiso.motivo || permiso.tipoPermiso || 'N/A').replace('-', '').trim();
-                const horasNum = obtenerHorasNumericas(permiso.cantidadHoras);
-                const minutosCalc = horasNum * 60;
+                const fechaTerminoMostrar =
+                  permiso.fechaTermino || permiso.fechaHasta || permiso.fechaFin || permiso.fechaInicio;
+                const motivoMostrar = obtenerMotivoLimpio(permiso.motivo, permiso.tipoPermiso);
+                const horasNum = Number(obtenerHorasEfectivas(permiso).toFixed(2));
+                const minutosCalc = Math.round(horasNum * 60);
 
                 return (
                   <tr key={permiso.id} className="border-b text-sm hover:bg-gray-50">

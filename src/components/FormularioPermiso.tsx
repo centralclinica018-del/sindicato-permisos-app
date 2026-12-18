@@ -16,10 +16,10 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
   const [nombreTrabajador, setNombreTrabajador] = useState('');
   const [rut, setRut] = useState('');
   const [motivo, setMotivo] = useState('Particulares');
-  
+
   // Modificado: Ahora el tipo de permiso contempla 'Media Jornada' además de horas y días
   const [tipoPermiso, setTipoPermiso] = useState<'Por Horas' | 'Media Jornada' | 'Por Dias'>('Por Horas');
-  
+
   const [cantidadHoras, setCantidadHoras] = useState('2');
   const [cantidadDias, setCantidadDias] = useState('1');
 
@@ -78,7 +78,7 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
       }
 
       const diferenciaDias = Math.round((finMs - inicioMs) / (1000 * 60 * 60 * 24)) + 1;
-      
+
       if (Number(cantidadDias) !== diferenciaDias) {
         const confirmar = window.confirm(
           `La cantidad de días ingresada (${cantidadDias}) no coincide con el rango de fechas seleccionado (${diferenciaDias} días).\n¿Desea ajustar la solicitud a ${diferenciaDias} día(s)?`
@@ -92,7 +92,6 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
     } else if (esMediaJornada) {
       // Validación opcional para Media Jornada si requiere horas de salida/regreso opcionales
       if (fechaFin && fechaFin !== fInicio) {
-        // Asegurar que si es media jornada, sea dentro del mismo día por regla general
         const confirmar = window.confirm('La media jornada suele registrarse para un solo día. ¿Desea fijar la fecha "Hasta" igual a la fecha "Desde"?');
         if (confirmar) {
           setFechaFin(fInicio);
@@ -105,10 +104,9 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
         return;
       }
 
-      // Convertir horas a minutos para calcular la diferencia exacta
       const [hSalida, mSalida] = horaSalida.split(':').map(Number);
       const [hRegreso, mRegreso] = horaRegreso.split(':').map(Number);
-      
+
       const totalMinutosSalida = hSalida * 60 + mSalida;
       const totalMinutosRegreso = hRegreso * 60 + mRegreso;
       const diferenciaMinutos = totalMinutosRegreso - totalMinutosSalida;
@@ -121,7 +119,6 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
       const horasCalculadas = Number((diferenciaMinutos / 60).toFixed(2));
       const horasIngresadas = Number(cantidadHoras.replace(',', '.'));
 
-      // Verificar si hay discrepancia entre el horario ingresado y las horas declaradas
       if (Math.abs(horasIngresadas - horasCalculadas) > 0.1) {
         const confirmar = window.confirm(
           `La cantidad de horas ingresada (${horasIngresadas} hrs) no coincide con el intervalo de tiempo entre las ${horaSalida} y las ${horaRegreso} (${horasCalculadas} hrs).\n¿Desea ajustar la duración a ${horasCalculadas} hrs?`
@@ -139,10 +136,13 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
     if (esPorDias) {
       totalCalculado = `${cantidadDias} día(s)`;
     } else if (esMediaJornada) {
-      totalCalculado = '4.25 hrs'; // Equivale a 4 horas y 15 minutos
+      totalCalculado = '4.25 hrs';
     } else {
       totalCalculado = `${cantidadHoras.replace(',', '.')} hrs`;
     }
+
+    const salidaFinal = esPorDias ? '' : horaSalida;
+    const regresoFinal = esPorDias ? '' : horaRegreso;
 
     onAgregarSolicitud({
       nombreTrabajador: nombreTrabajador.toUpperCase(),
@@ -152,11 +152,13 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
       fechaInicio: fInicio,
       fechaFin: esMediaJornada ? fInicio : fFin,
       cantidadHoras: totalCalculado,
-      horaSalida: esPorDias ? '' : horaSalida,
-      horaRegreso: esPorDias ? '' : horaRegreso,
+      horaSalida: salidaFinal,
+      horaRegreso: regresoFinal,
+      horaInicio: salidaFinal,
+      horaFin: regresoFinal,
       motivo: `${motivo} - ${observaciones}`.trim(),
       estado: 'Pendiente'
-    });
+    } as any);
 
     // Limpiar formulario
     setNombreTrabajador('');
@@ -245,7 +247,7 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
       {/* SECCIÓN 3: DURACIÓN Y HORARIOS */}
       <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
         <h3 className="text-sm font-semibold text-blue-900 uppercase tracking-wider">3. Duración y Horarios</h3>
-        
+
         {tipoPermiso === 'Por Horas' ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
@@ -295,7 +297,7 @@ export const FormularioPermiso: React.FC<Props> = ({ onAgregarSolicitud, nominaP
               />
             </div>
             <div className="flex items-center text-sm text-slate-500 italic pt-6">
-              * El sistema validará la correspondencia con las fechas seleccionadas.
+              - El sistema validará la correspondencia con las fechas seleccionadas.
             </div>
           </div>
         )}

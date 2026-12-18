@@ -10,17 +10,15 @@ import { ResumenMensual } from './components/ResumenMensual';
 import { GestionNomina } from './components/GestionNomina';
 import { GestionUsuarios } from './components/GestionUsuarios';
 import { GestionAutorizados } from './components/GestionAutorizados';
-import { ReporteRemuneraciones } from './components/ReporteRemuneraciones'; // <-- Importado el nuevo componente
+import { ReporteRemuneraciones } from './components/ReporteRemuneraciones';
 import { Login } from './components/Login';
 
-// Interfaz local si no está en types.ts
 export interface Autorizado {
   id: string;
   nombre: string;
 }
 
 export function App() {
-  // Modificado: Usamos sessionStorage en lugar de localStorage para que la sesión expire al cerrar la pestaña
   const [usuarioLogueado, setUsuarioLogueado] = useState<Usuario | null>(() => {
     const saved = sessionStorage.getItem('sindicato_sesion_activa');
     return saved ? JSON.parse(saved) : null;
@@ -56,12 +54,16 @@ export function App() {
     const unsubSolicitudes = onSnapshot(collection(db, 'solicitudes'), (snapshot) => {
       const listaSolicitudes: SolicitudPermiso[] = snapshot.docs.map(docSnap => {
         const data = docSnap.data() as any;
+        const horaInicio = data.horaSalida ?? data.horaInicio ?? data.horaDesde ?? '';
+        const horaFin = data.horaRegreso ?? data.horaFin ?? data.horaHasta ?? '';
         return {
           ...data,
           id: data.folioVisual || data.id || docSnap.id,
           firebaseId: docSnap.id,
-          horaInicio: data.horaInicio ?? data.horaDesde ?? '',
-          horaFin: data.horaFin ?? data.horaHasta ?? '',
+          horaSalida: data.horaSalida ?? horaInicio,
+          horaRegreso: data.horaRegreso ?? horaFin,
+          horaInicio,
+          horaFin,
           horasReales: data.horasReales ?? null,
         } as SolicitudPermiso;
       });
@@ -107,7 +109,6 @@ export function App() {
     };
   }, []);
 
-  // Modificado: Guardamos y eliminamos también utilizando sessionStorage
   useEffect(() => {
     if (usuarioLogueado) {
       sessionStorage.setItem('sindicato_sesion_activa', JSON.stringify(usuarioLogueado));
@@ -116,7 +117,6 @@ export function App() {
     }
   }, [usuarioLogueado]);
 
-  // Cierre de sesión automático por inactividad (1 hora)
   useEffect(() => {
     if (!usuarioLogueado) return;
 
@@ -134,18 +134,12 @@ export function App() {
     };
 
     const eventos = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
-
-    eventos.forEach(evento => {
-      window.addEventListener(evento, reiniciarTemporizador);
-    });
-
+    eventos.forEach(evento => window.addEventListener(evento, reiniciarTemporizador));
     reiniciarTemporizador();
 
     return () => {
       clearTimeout(timeoutId);
-      eventos.forEach(evento => {
-        window.removeEventListener(evento, reiniciarTemporizador);
-      });
+      eventos.forEach(evento => window.removeEventListener(evento, reiniciarTemporizador));
     };
   }, [usuarioLogueado]);
 
@@ -173,10 +167,9 @@ export function App() {
     if (cantidadStr.includes('día')) {
       const dias = parseFloat(cantidadStr) || 1;
       return acc + (dias * 8.5);
-    } else {
-      const hrs = parseFloat(cantidadStr) || 8.5;
-      return acc + hrs;
     }
+    const hrs = parseFloat(cantidadStr) || 8.5;
+    return acc + hrs;
   }, 0);
 
   const horasConciliacionRestantes = Math.max(0, 17 - horasConciliacionUsadas);
@@ -205,10 +198,9 @@ export function App() {
         if (cantidadStr.includes('día')) {
           const dias = parseFloat(cantidadStr) || 1;
           return acc + (dias * 8.5);
-        } else {
-          const hrs = parseFloat(cantidadStr) || 8.5;
-          return acc + hrs;
         }
+        const hrs = parseFloat(cantidadStr) || 8.5;
+        return acc + hrs;
       }, 0);
 
       const cantidadStrNueva = String((nueva as any).cantidadHoras || '');
@@ -234,9 +226,7 @@ export function App() {
       let maxFolio = 0;
       solicitudes.forEach(sol => {
         const num = parseInt(sol.id, 10);
-        if (!isNaN(num) && num > maxFolio) {
-          maxFolio = num;
-        }
+        if (!isNaN(num) && num > maxFolio) maxFolio = num;
       });
       const nuevoFolio = String(maxFolio + 1).padStart(3, '0');
 
@@ -258,10 +248,10 @@ export function App() {
       alert('⚠️ Tu rol actual no tiene permisos para cambiar el estado de las solicitudes.');
       return;
     }
+    const targetId = solicitudItem?.firebaseId || solicitudItem?.id;
+    if (!targetId) return;
     try {
-      const targetId = solicitudItem.firebaseId || solicitudItem.id;
-      const docRef = doc(db, 'solicitudes', targetId);
-      await updateDoc(docRef, { estado: nuevoEstado });
+      await updateDoc(doc(db, 'solicitudes', targetId), { estado: nuevoEstado });
     } catch (error) {
       console.error("Error al cambiar estado:", error);
       alert('Error al actualizar el estado en Firebase.');
@@ -273,10 +263,10 @@ export function App() {
       alert('⚠️ Tu rol actual no tiene permisos para registrar horas reales.');
       return;
     }
+    const targetId = solicitudItem?.firebaseId || solicitudItem?.id;
+    if (!targetId) return;
     try {
-      const targetId = solicitudItem.firebaseId || solicitudItem.id;
-      const docRef = doc(db, 'solicitudes', targetId);
-      await updateDoc(docRef, { horasReales });
+      await updateDoc(doc(db, 'solicitudes', targetId), { horasReales });
     } catch (error) {
       console.error("Error al actualizar horas reales:", error);
       alert('Error al guardar las horas reales en Firebase.');
@@ -288,11 +278,11 @@ export function App() {
       alert('⚠️ Solo los administradores pueden eliminar registros.');
       return;
     }
+    const targetId = solicitudItem?.firebaseId || solicitudItem?.id;
+    if (!targetId) return;
     if (window.confirm('¿Estás seguro de eliminar este registro?')) {
       try {
-        const targetId = solicitudItem.firebaseId || solicitudItem.id;
-        const docRef = doc(db, 'solicitudes', targetId);
-        await deleteDoc(docRef);
+        await deleteDoc(doc(db, 'solicitudes', targetId));
       } catch (error) {
         console.error("Error al eliminar:", error);
         alert('Error al eliminar de Firebase.');
@@ -442,7 +432,6 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#FDFBF7] text-[#2C241D] relative">
-
       {mostrarAlertaConciliacion && rolUsuario !== 'superadmin' && (
         <div className="fixed bottom-5 right-5 z-50 bg-white border-l-4 border-[#8B5A2B] p-4 rounded-xl shadow-2xl flex items-center gap-4 max-w-sm transition-all duration-300">
           <div>
@@ -462,7 +451,6 @@ export function App() {
 
       <div className="sticky top-0 z-40 bg-[#FDFBF7] pt-6 pb-4 px-4 sm:px-6 lg:px-8 shadow-sm">
         <div className="max-w-5xl mx-auto space-y-4">
-
           <div className="bg-white p-3 rounded-xl shadow-md border border-[#E6E0D5] flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm">
               <span className="font-semibold text-[#5C4033]">Sesión Iniciada (Cloud):</span>
@@ -505,8 +493,6 @@ export function App() {
             >
               📊 Resumen Mensual por Horas
             </button>
-
-            {/* NUEVA PESTAÑA: Corte de Remuneraciones */}
             <button
               onClick={() => setVistaActiva('remuneraciones')}
               className={`px-4 sm:px-6 py-2 rounded-lg font-semibold text-sm transition ${
@@ -515,7 +501,6 @@ export function App() {
             >
               💰 Corte Remuneraciones
             </button>
-
             {rolUsuario !== 'visualizador' && (
               <>
                 <button
@@ -547,7 +532,6 @@ export function App() {
               </button>
             )}
           </nav>
-
         </div>
       </div>
 
@@ -566,18 +550,18 @@ export function App() {
                 solicitudes={solicitudes}
                 onCambiarEstado={(id, estado) => {
                   const encontrada = solicitudes.find(s => s.id === id || (s as any).firebaseId === id);
-                  cambiarEstado(encontrada || id, estado);
+                  cambiarEstado(encontrada, estado);
                 }}
                 onEliminar={(id) => {
                   const encontrada = solicitudes.find(s => s.id === id || (s as any).firebaseId === id);
-                  eliminarSolicitud(encontrada || id);
+                  eliminarSolicitud(encontrada);
                 }}
                 onVerComprobante={(sol) => setSolicitudSeleccionada(sol)}
                 rolUsuario={rolUsuario}
                 {...({
                   onActualizarHorasReales: (id: string, horasReales: number | null) => {
                     const encontrada = solicitudes.find(s => s.id === id || (s as any).firebaseId === id);
-                    actualizarHorasReales(encontrada || id, horasReales);
+                    actualizarHorasReales(encontrada, horasReales);
                   },
                 } as any)}
               />
