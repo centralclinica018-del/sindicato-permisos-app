@@ -30,14 +30,14 @@ export function App() {
   const [solicitudes, setSolicitudes] = useState<SolicitudPermiso[]>([]);
   const [nomina, setNomina] = useState<TrabajadorNomina[]>([]);
   const [autorizados, setAutorizados] = useState<Autorizado[]>([]);
-  
+
   const [solicitudSeleccionada, setSolicitudSeleccionada] = useState<SolicitudPermiso | null>(null);
   const [vistaActiva, setVistaActiva] = useState<'gestion' | 'resumen' | 'nomina' | 'autorizados' | 'remuneraciones' | 'usuarios'>('gestion');
   const [mostrarAlertaConciliacion, setMostrarAlertaConciliacion] = useState(true);
 
   useEffect(() => {
     const unsubUsuarios = onSnapshot(collection(db, 'usuarios'), (snapshot) => {
-      const listaUsuarios: Usuario[] = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Usuario));
+      const listaUsuarios: Usuario[] = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as Usuario));
       if (listaUsuarios.length === 0) {
         const iniciales: Omit<Usuario, 'id'>[] = [
           { nombre: 'Super Administrador', email: 'super@sindicato.cl', password: '1234', rol: 'superadmin' },
@@ -54,19 +54,22 @@ export function App() {
     });
 
     const unsubSolicitudes = onSnapshot(collection(db, 'solicitudes'), (snapshot) => {
-      const listaSolicitudes: SolicitudPermiso[] = snapshot.docs.map(doc => {
-        const data = doc.data() as any;
+      const listaSolicitudes: SolicitudPermiso[] = snapshot.docs.map(docSnap => {
+        const data = docSnap.data() as any;
         return {
           ...data,
-          id: data.folioVisual || data.id || doc.id,
-          firebaseId: doc.id
+          id: data.folioVisual || data.id || docSnap.id,
+          firebaseId: docSnap.id,
+          horaInicio: data.horaInicio ?? data.horaDesde ?? '',
+          horaFin: data.horaFin ?? data.horaHasta ?? '',
+          horasReales: data.horasReales ?? null,
         } as SolicitudPermiso;
       });
       setSolicitudes(listaSolicitudes);
     });
 
     const unsubNomina = onSnapshot(collection(db, 'nomina'), (snapshot) => {
-      const listaNomina: TrabajadorNomina[] = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as TrabajadorNomina));
+      const listaNomina: TrabajadorNomina[] = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as TrabajadorNomina));
       if (listaNomina.length === 0) {
         const nominaInicial: Omit<TrabajadorNomina, 'id'>[] = [
           { nombre: 'IVAN SOTO', rut: '1245789-9', cargo: '' },
@@ -82,7 +85,7 @@ export function App() {
     });
 
     const unsubAutorizados = onSnapshot(collection(db, 'autorizados'), (snapshot) => {
-      const listaAutorizados: Autorizado[] = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Autorizado));
+      const listaAutorizados: Autorizado[] = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as Autorizado));
       if (listaAutorizados.length === 0) {
         const autorizadosIniciales: Omit<Autorizado, 'id'>[] = [
           { nombre: 'Dr. Javier Pérez' },
@@ -166,7 +169,7 @@ export function App() {
     const motivoStr = String(sol.motivo || '').toLowerCase().trim();
     return esDelTrabajador && esAnioActual && motivoStr.includes('conciliaci');
   }).reduce((acc, sol) => {
-    const cantidadStr = String((sol as any).cantidadHoras || '');
+    const cantidadStr = String((sol as any).horasReales ?? (sol as any).cantidadHoras ?? '');
     if (cantidadStr.includes('día')) {
       const dias = parseFloat(cantidadStr) || 1;
       return acc + (dias * 8.5);
@@ -198,7 +201,7 @@ export function App() {
       });
 
       const horasYaUsadas = solicitudesAnioColaborador.reduce((acc, sol) => {
-        const cantidadStr = String((sol as any).cantidadHoras || '');
+        const cantidadStr = String((sol as any).horasReales ?? (sol as any).cantidadHoras ?? '');
         if (cantidadStr.includes('día')) {
           const dias = parseFloat(cantidadStr) || 1;
           return acc + (dias * 8.5);
@@ -242,7 +245,7 @@ export function App() {
         id: nuevoFolio,
         folioVisual: nuevoFolio
       });
-      
+
       alert(`¡Solicitud creada con éxito! Folio asignado: #${nuevoFolio}`);
     } catch (error) {
       console.error("Error al agregar solicitud:", error);
@@ -262,6 +265,21 @@ export function App() {
     } catch (error) {
       console.error("Error al cambiar estado:", error);
       alert('Error al actualizar el estado en Firebase.');
+    }
+  };
+
+  const actualizarHorasReales = async (solicitudItem: any, horasReales: number | null) => {
+    if (rolUsuario === 'visualizador' || rolUsuario === 'digitador') {
+      alert('⚠️ Tu rol actual no tiene permisos para registrar horas reales.');
+      return;
+    }
+    try {
+      const targetId = solicitudItem.firebaseId || solicitudItem.id;
+      const docRef = doc(db, 'solicitudes', targetId);
+      await updateDoc(docRef, { horasReales });
+    } catch (error) {
+      console.error("Error al actualizar horas reales:", error);
+      alert('Error al guardar las horas reales en Firebase.');
     }
   };
 
@@ -350,7 +368,7 @@ export function App() {
       await setDoc(doc(db, 'autorizados', idUnico), { id: idUnico, nombre: nombreLimpio });
       alert('¡Funcionario autorizado agregado con éxito!');
     } catch (error) {
-      console.error("Error al agregar autorizado:", error);
+      console.error("Error al agregar autorizado (revisa reglas de Firestore):", error);
       alert('Hubo un error al guardar en Firebase.');
     }
   };
@@ -424,7 +442,7 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#FDFBF7] text-[#2C241D] relative">
-      
+
       {mostrarAlertaConciliacion && rolUsuario !== 'superadmin' && (
         <div className="fixed bottom-5 right-5 z-50 bg-white border-l-4 border-[#8B5A2B] p-4 rounded-xl shadow-2xl flex items-center gap-4 max-w-sm transition-all duration-300">
           <div>
@@ -433,18 +451,18 @@ export function App() {
               Te quedan <span className="font-bold text-[#8B5A2B]">{horasConciliacionRestantes} de 17 horas</span> (2 días) disponibles este año.
             </p>
           </div>
-          <button 
+          <button
             onClick={() => setMostrarAlertaConciliacion(false)}
             className="text-gray-400 hover:text-gray-600 font-bold text-lg cursor-pointer"
           >
-            &times;
+            ×
           </button>
         </div>
       )}
 
       <div className="sticky top-0 z-40 bg-[#FDFBF7] pt-6 pb-4 px-4 sm:px-6 lg:px-8 shadow-sm">
         <div className="max-w-5xl mx-auto space-y-4">
-          
+
           <div className="bg-white p-3 rounded-xl shadow-md border border-[#E6E0D5] flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm">
               <span className="font-semibold text-[#5C4033]">Sesión Iniciada (Cloud):</span>
@@ -460,7 +478,7 @@ export function App() {
               Cerrar Sesión
             </button>
           </div>
-          
+
           <header className="bg-[#5C4033] text-[#FDFBF7] p-6 rounded-xl shadow-md border-b-4 border-[#A0522D]">
             <h1 className="text-2xl font-extrabold tracking-wide">
               Centro Odontológico Sindicato N° 1 Codelco Chile
@@ -538,9 +556,9 @@ export function App() {
           {vistaActiva === 'gestion' ? (
             <div className="space-y-8">
               {rolUsuario !== 'visualizador' && (
-                <FormularioPermiso 
-                  onAgregarSolicitud={agregarSolicitud} 
-                  nominaPersonal={nomina} 
+                <FormularioPermiso
+                  onAgregarSolicitud={agregarSolicitud}
+                  nominaPersonal={nomina}
                   listaAutorizados={autorizados}
                 />
               )}
@@ -556,6 +574,12 @@ export function App() {
                 }}
                 onVerComprobante={(sol) => setSolicitudSeleccionada(sol)}
                 rolUsuario={rolUsuario}
+                {...({
+                  onActualizarHorasReales: (id: string, horasReales: number | null) => {
+                    const encontrada = solicitudes.find(s => s.id === id || (s as any).firebaseId === id);
+                    actualizarHorasReales(encontrada || id, horasReales);
+                  },
+                } as any)}
               />
             </div>
           ) : vistaActiva === 'resumen' ? (
